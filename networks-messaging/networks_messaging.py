@@ -33,7 +33,7 @@ def main():
     print(f"Live Metrics URL   : http://{local_ip}:{port}/metrics")
     print("=" * 56)
 
-    server = MessagingServer(host=host, port=port, web_dir=web_dir)
+    server = MessagingServer(host=host, port=port, web_dir=web_dir, db_path=os.path.join(base_dir, "chat.db"))
     try:
         asyncio.run(server.start())
     except KeyboardInterrupt:
