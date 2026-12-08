@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#0f172a" />
+    <title>CSEN 503 Real-Time Messenger</title>
+    <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+    <div class="app-shell">
+        <!-- Top Header & Connection Status -->
+        <header class="topbar">
+            <div class="brand">
+                <h1>LocalChat</h1>
+                <span id="connectionBadge" class="status-badge status-disconnected" aria-live="polite">
+                    Disconnected
+                </span>
+            </div>
+            <div class="header-actions">
+                <button id="reconnectBtn" type="button" class="btn btn-ghost" title="Reconnect now">
+                    Reconnect
+                </button>
+                <button id="toggleSettingsBtn" type="button" class="btn btn-ghost" aria-expanded="false">
+                    Settings
+                </button>
+            </div>
+        </header>
+
+        <!-- Collapsible Session / Protocol / Feature Bar -->
+        <section id="settingsPanel" class="settings-panel hidden" aria-label="Session and protocol settings">
+            <div class="settings-grid">
+                <label class="field">
+                    <span>Your Username</span>
+                    <input id="usernameInput" type="text" maxlength="32" placeholder="e.g. alice" />
+                </label>
+
+                <label class="field">
+                    <span>Chat With / Target</span>
+                    <input id="targetInput" type="text" maxlength="32" placeholder="e.g. bob or general" />
+                </label>
+
+                <label class="field">
+                    <span>Mode</span>
+                    <select id="chatModeSelect">
+                        <option value="direct">Direct Message</option>
+                        <option value="group">Group Room</option>
+                    </select>
+                </label>
+
+                <label class="field">
+                    <span>App Protocol</span>
+                    <select id="protocolSelect">
+                        <option value="json">Protocol 1: JSON</option>
+                        <option value="custom_framed">Protocol 2: Custom Framed</option>
+                    </select>
+                </label>
+
+                <label class="field field-wide">
+                    <span>Server WebSocket URL</span>
+                    <input id="wsUrlInput" type="text" placeholder="ws://192.168.1.10:8765" />
+                </label>
+            </div>
+
+            <div class="settings-footer">
+                <label class="checkbox-field">
+                    <input id="encryptToggle" type="checkbox" />
+                    <span>Request Encryption Flag</span>
+                </label>
+                <div class="settings-buttons">
+                    <button id="applySessionBtn" type="button" class="btn btn-primary">Apply &amp; Connect</button>
+                    <button id="simulateBtn" type="button" class="btn btn-secondary">Simulate Incoming</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- Main Mobile Workspace: Conversation Switcher + Active User Log -->
+        <main class="main-content">
+            <aside class="conversations-bar" aria-label="User conversations">
+                <div class="conversations-header">
+                    <span>Chats</span>
+                    <span id="activeUserLabel" class="muted">as @guest</span>
+                </div>
+                <div id="conversationList" class="conversation-pills" role="tablist">
+                    <!-- Populated dynamically with distinct user/room logs -->
+                </div>
+            </aside>
+
+            <section class="chat-panel" aria-label="Message thread">
+                <div class="thread-header">
+                    <div>
+                        <h2 id="activeThreadTitle">Chat with @bob</h2>
+                        <p id="threadMeta" class="muted">Protocol: JSON · 0 messages</p>
+                    </div>
+                    <button id="clearThreadBtn" type="button" class="btn btn-ghost btn-sm">Clear View</button>
+                </div>
+
+                <div id="messagesList" class="messages-list" role="log" aria-live="polite">
+                    <!-- Messages render here without manual refresh -->
+                </div>
+
+                <form id="messageForm" class="composer" autocomplete="off">
+                    <input id="messageInput"
+                           type="text"
+                           maxlength="2000"
+                           placeholder="Type a message..."
+                           aria-label="Type a message"
+                           required />
+                    <button id="sendBtn" type="submit" class="btn btn-primary send-btn">Send</button>
+                </form>
+            </section>
+        </main>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
