@@ -21,6 +21,7 @@
     <EnableUnmanagedDebugging>false</EnableUnmanagedDebugging>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="client_web\test_protocols.py" />
     <Compile Include="networks_messaging.py" />
     <Compile Include="server\protocols.py" />
     <Compile Include="server\server.py" />
