@@ -6,8 +6,8 @@
     const state = {
         username: localStorage.getItem("csen503_user") || "alice",
         activeTarget: localStorage.getItem("csen503_target") || "bob",
-        mode: localStorage.getItem("csen503_mode") || "direct", // "direct" | "group"
-        protocol: localStorage.getItem("csen503_protocol") || "json", // "json" | "custom_framed"
+        mode: localStorage.getItem("csen503_mode") || "direct", 
+        protocol: localStorage.getItem("csen503_protocol") || "json", 
         wsUrl: localStorage.getItem("csen503_ws_url") || defaultWsUrl,
         encrypt: localStorage.getItem("csen503_encrypt") === "true",
         socket: null,
@@ -15,7 +15,6 @@
         reconnectTimer: null,
         reconnectAttempts: 0,
         seenMessageIds: new Set(),
-        // Distinct chat logs keyed by conversation id (e.g., "dm:bob" or "room:general")
         threads: {
             "dm:bob": [],
             "room:general": [],
@@ -101,7 +100,6 @@
         const { scroll = true } = options;
         const msgId = entry.msg_id || generateMsgId();
 
-        // Prevent duplicate messages across retries, reconnections, or sync flushes
         if (state.seenMessageIds.has(msgId)) {
             return;
         }
@@ -116,7 +114,7 @@
             sender: entry.sender || "system",
             recipient: entry.recipient || "",
             text: entry.text ?? "",
-            direction: entry.direction || "incoming", // "outgoing" | "incoming" | "system"
+            direction: entry.direction || "incoming", 
             protocol: entry.protocol || state.protocol,
             encrypted: Boolean(entry.encrypted),
             status: entry.status || (entry.direction === "outgoing" ? "sent" : "delivered"),
@@ -288,7 +286,6 @@
             return;
         }
 
-        // Standard chat message (direct or room)
         const sender = packet.sender || "peer";
         const isSelf = sender.toLowerCase() === state.username.toLowerCase();
         const isRoom = Boolean(packet.room);
@@ -351,7 +348,6 @@
             state.reconnectAttempts = 0;
             setStatus("connected", "Connected");
 
-            // Register session and request any missed/offline messages
             const helloPacket = {
                 type: "auth",
                 msg_id: generateMsgId(),
@@ -384,7 +380,6 @@
         });
 
         ws.addEventListener("error", () => {
-            // 'close' event follows and handles status/reconnect cleanly
         });
     }
 
@@ -424,7 +419,6 @@
                 timestamp: outbound.timestamp,
             });
         } else {
-            // Queue locally if socket isn't open yet, and flush once open
             appendMessage({
                 msg_id: msgId,
                 threadKey,
@@ -441,7 +435,6 @@
         }
     }
 
-    // Event listeners
     els.messageForm.addEventListener("submit", (e) => {
         e.preventDefault();
         const val = els.messageInput.value;
@@ -484,7 +477,6 @@
         renderActiveThread();
     });
 
-    // Lets you verify UI bubbles, timestamps, and duplicate filtering before backend is ready
     els.simulateBtn.addEventListener("click", () => {
         const target = state.activeTarget || "bob";
         handleIncomingPayload({
@@ -507,7 +499,6 @@
         }
     });
 
-    // Initial render
     ensureThread(getThreadKey(state.mode, state.activeTarget));
     syncInputsFromState();
     renderActiveThread();

@@ -45,7 +45,7 @@ body {
     border-right: 1px solid var(--border);
 }
 
-/* Top bar */
+
 .topbar {
     display: flex;
     align-items: center;
@@ -100,7 +100,6 @@ body {
     color: var(--err-text);
 }
 
-/* Settings drawer */
 .settings-panel {
     padding: 12px 14px;
     background: #0f172a;
@@ -163,7 +162,7 @@ body {
     gap: 8px;
 }
 
-/* Main layout: mobile stacked, desktop split */
+
 .main-content {
     display: flex;
     flex-direction: column;
@@ -225,7 +224,6 @@ body {
     font-weight: 700;
 }
 
-/* Chat panel */
 .chat-panel {
     display: flex;
     flex-direction: column;
@@ -321,7 +319,7 @@ body {
     padding: 0 3px;
 }
 
-/* Composer */
+
 .composer {
     display: flex;
     gap: 8px;
@@ -349,7 +347,7 @@ body {
             outline-offset: 1px;
         }
 
-/* Buttons */
+
 .btn {
     border: 1px solid transparent;
     border-radius: 8px;
