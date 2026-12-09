@@ -52,7 +52,7 @@ body {
     justify-content: space-between;
     gap: 8px;
     padding: 10px 14px;
-    background: #0f172a;
+    background: #ec4899;
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
 }
