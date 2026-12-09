@@ -6,13 +6,16 @@ import socket
 import time
 from http import HTTPStatus
 from pathlib import Path
-from typing import Dict, Optional, Set
+from typing import Dict, Optional, Set, Union
 
 import websockets
 from websockets.datastructures import Headers
 from websockets.http11 import Response
 
-from sync_store import SyncStore
+try:
+    from .sync_store import SyncStore
+except ImportError:
+    from sync_store import SyncStore
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 WEB_DIR = BASE_DIR / "client_web"
@@ -29,9 +32,16 @@ def get_local_ip() -> str:
 
 
 class MessagingServer:
-    def __init__(self, host: str = "0.0.0.0", port: int = 8765, db_path: Path = DB_PATH):
+    def __init__(
+        self,
+        host: str = "0.0.0.0",
+        port: int = 8765,
+        web_dir: Union[Path, str] = WEB_DIR,
+        db_path: Union[Path, str] = DB_PATH,
+    ):
         self.host = host
         self.port = port
+        self.web_dir = Path(web_dir)
         self.store = SyncStore(str(db_path))
         self.active_connections: Dict[str, websockets.ServerConnection] = {}
         self.groups: Dict[str, Set[str]] = {}
@@ -69,11 +79,11 @@ class MessagingServer:
             return Response(HTTPStatus.OK, "OK", headers, payload)
 
         if path == "/" or path == "":
-            file_path = WEB_DIR / "index.html"
+            file_path = self.web_dir / "index.html"
         else:
             rel = path.lstrip("/")
-            file_path = (WEB_DIR / rel).resolve()
-            if not str(file_path).startswith(str(WEB_DIR.resolve())):
+            file_path = (self.web_dir / rel).resolve()
+            if not str(file_path).startswith(str(self.web_dir.resolve())):
                 return Response(HTTPStatus.FORBIDDEN, "Forbidden", Headers(), b"Forbidden")
 
         if not file_path.is_file():
@@ -101,6 +111,9 @@ class MessagingServer:
                 await ws.send(payload)
             except Exception:
                 pass
+            
+    async def start(self):
+        await self.run()
 
     async def _broadcast_group_update(self, group_name: str):
         members = sorted(self.groups.get(group_name, set()))
