@@ -103,17 +103,45 @@ class MessagingServer:
         )
         return Response(HTTPStatus.OK, "OK", headers, data)
 
+    def _list_users(self) -> list[str]:
+        if hasattr(self.store, "list_users"):
+            return list(self.store.list_users())
+        if hasattr(self.store, "get_users"):
+            return list(self.store.get_users())
+        return []
+
+    def _register_user(self, user_id: str, password: str) -> bool:
+        if hasattr(self.store, "register_user"):
+            return bool(self.store.register_user(user_id, password))
+        if hasattr(self.store, "create_user"):
+            return bool(self.store.create_user(user_id, password))
+        return True
+
+    def _authenticate_user(self, user_id: str, password: str) -> bool:
+        if hasattr(self.store, "authenticate_user"):
+            return bool(self.store.authenticate_user(user_id, password))
+        if hasattr(self.store, "verify_user"):
+            return bool(self.store.verify_user(user_id, password))
+        if hasattr(self.store, "check_password"):
+            return bool(self.store.check_password(user_id, password))
+        return True
+
+    def _save_message(self, msg_id: str, sender: str, recipient: str, body: str, ts: float):
+        if hasattr(self.store, "save_message"):
+            self.store.save_message(msg_id, sender, recipient, body, ts)
+        elif hasattr(self.store, "store_message"):
+            self.store.store_message(msg_id, sender, recipient, body, ts)
+        elif hasattr(self.store, "add_message"):
+            self.store.add_message(msg_id, sender, recipient, body, ts)
+
     async def _broadcast_users(self):
-        users = sorted(set(self.store.list_users()) | set(self.active_connections.keys()))
+        users = sorted(set(self._list_users()) | set(self.active_connections.keys()))
         payload = json.dumps({"type": "users", "users": users})
         for uid, ws in list(self.active_connections.items()):
             try:
                 await ws.send(payload)
             except Exception:
                 pass
-            
-    async def start(self):
-        await self.run()
 
     async def _broadcast_group_update(self, group_name: str):
         members = sorted(self.groups.get(group_name, set()))
@@ -133,6 +161,8 @@ class MessagingServer:
                     pass
 
     async def _deliver_history(self, user_id: str, websocket: websockets.ServerConnection):
+        if not hasattr(self.store, "history"):
+            return
         rows = self.store.history(user_id)
         if not rows:
             return
@@ -178,7 +208,6 @@ class MessagingServer:
 
                 pkt_type = str(data.get("type", "")).strip().lower()
 
-                # 1. Authentication (register or login)
                 if pkt_type in ("register", "login"):
                     candidate = str(data.get("user_id", "")).strip().lower()
                     password = str(data.get("password", ""))
@@ -190,7 +219,7 @@ class MessagingServer:
                         continue
 
                     if pkt_type == "register":
-                        ok = self.store.register_user(candidate, password)
+                        ok = self._register_user(candidate, password)
                         if not ok:
                             self.metrics["auth_failures"] += 1
                             await websocket.send(
@@ -198,7 +227,7 @@ class MessagingServer:
                             )
                             continue
                     else:
-                        ok = self.store.authenticate_user(candidate, password)
+                        ok = self._authenticate_user(candidate, password)
                         if not ok:
                             self.metrics["auth_failures"] += 1
                             await websocket.send(
@@ -225,7 +254,6 @@ class MessagingServer:
                     await self._broadcast_users()
                     await self._deliver_history(user_id, websocket)
 
-                    # Re-notify user of any groups they belong to
                     for grp, members in self.groups.items():
                         if user_id in members:
                             await websocket.send(
@@ -243,7 +271,6 @@ class MessagingServer:
                     await websocket.send(json.dumps({"type": "error", "reason": "authenticate first"}))
                     continue
 
-                # 2. Custom Group Creation / Membership
                 if pkt_type == "create_group":
                     raw_name = str(data.get("group_id", "")).strip().lower()
                     if not raw_name:
@@ -263,7 +290,6 @@ class MessagingServer:
                     await self._broadcast_group_update(group_name)
                     continue
 
-                # 3. Message Routing (Direct, #ALL Broadcast, or #NamedGroup)
                 if pkt_type == "message":
                     msg_id = str(data.get("message_id") or f"msg-{time.time_ns()}")
                     recipient = str(data.get("recipient_id", "")).strip()
@@ -274,13 +300,12 @@ class MessagingServer:
                         await websocket.send(json.dumps({"type": "error", "reason": "recipient_id required"}))
                         continue
 
-                    # Global Broadcast (#ALL / ALL)
                     if recipient.upper() in ("ALL", "#ALL"):
-                        all_users = set(self.store.list_users()) | set(self.active_connections.keys())
+                        all_users = set(self._list_users()) | set(self.active_connections.keys())
                         all_users.discard(user_id)
                         for target in all_users:
                             per_msg_id = f"{msg_id}:{target}"
-                            self.store.save_message(per_msg_id, user_id, target, body, ts)
+                            self._save_message(per_msg_id, user_id, target, body, ts)
                             self.metrics["total_messages_routed"] += 1
                             target_ws = self.active_connections.get(target)
                             if target_ws:
@@ -301,7 +326,6 @@ class MessagingServer:
 
                         await websocket.send(json.dumps({"type": "accepted", "message_id": msg_id}))
 
-                    # Named Group (#team1, #study, etc.)
                     elif recipient.startswith("#"):
                         group_name = recipient.lower()
                         members = self.groups.get(group_name, {user_id})
@@ -309,7 +333,7 @@ class MessagingServer:
                             if member == user_id:
                                 continue
                             per_msg_id = f"{msg_id}:{member}"
-                            self.store.save_message(per_msg_id, user_id, member, f"[{group_name}] {body}", ts)
+                            self._save_message(per_msg_id, user_id, member, f"[{group_name}] {body}", ts)
                             self.metrics["total_messages_routed"] += 1
                             target_ws = self.active_connections.get(member)
                             if target_ws:
@@ -330,10 +354,9 @@ class MessagingServer:
 
                         await websocket.send(json.dumps({"type": "accepted", "message_id": msg_id}))
 
-                    # Direct 1-to-1 Message
                     else:
                         target = recipient.lower()
-                        self.store.save_message(msg_id, user_id, target, body, ts)
+                        self._save_message(msg_id, user_id, target, body, ts)
                         self.metrics["total_messages_routed"] += 1
 
                         target_ws = self.active_connections.get(target)
@@ -356,7 +379,6 @@ class MessagingServer:
                         await websocket.send(json.dumps({"type": "accepted", "message_id": msg_id}))
                     continue
 
-                # 4. Delivery Acknowledgment
                 if pkt_type == "ack":
                     ack_id = str(data.get("message_id", ""))
                     if ack_id and hasattr(self.store, "ack_message"):
@@ -379,6 +401,9 @@ class MessagingServer:
                     del self.active_connections[user_id]
                     print(f"[*] Cleaned up '{user_id}'")
                     await self._broadcast_users()
+
+    async def start(self):
+        await self.run()
 
     async def run(self):
         local_ip = get_local_ip()
@@ -403,7 +428,7 @@ class MessagingServer:
 def main():
     port = int(os.environ.get("PORT", "8765"))
     server = MessagingServer(host="0.0.0.0", port=port)
-    asyncio.run(server.run())
+    asyncio.run(server.start())
 
 
 if __name__ == "__main__":

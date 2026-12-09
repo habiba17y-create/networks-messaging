@@ -88,17 +88,19 @@
         </section>
 
         <!-- Main Mobile Workspace: Conversation Switcher + Active User Log -->
+      <!-- Main Mobile Workspace: Conversation Switcher + Active User Log -->
         <main class="main-content">
             <aside class="conversations-bar" aria-label="User conversations">
                 <div class="conversations-header">
                     <span>Chats</span>
                     <span id="activeUserLabel" class="muted">as @guest</span>
                 </div>
+                <button id="newGroupBtn" type="button" class="conv-pill">+ New Group</button>
                 <div id="conversationList" class="conversation-pills" role="tablist">
                     <!-- Populated dynamically with registered users & broadcast -->
                 </div>
             </aside>
-
+            
             <section class="chat-panel" aria-label="Message thread">
                 <div class="thread-header">
                     <div>
