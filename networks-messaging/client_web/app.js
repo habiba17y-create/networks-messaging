@@ -5,20 +5,22 @@
 
     const state = {
         username: localStorage.getItem("csen503_user") || "alice",
+        password: localStorage.getItem("csen503_pass") || "1234",
+        authMode: localStorage.getItem("csen503_auth_mode") || "register", // "register" | "login"
         activeTarget: localStorage.getItem("csen503_target") || "bob",
         mode: localStorage.getItem("csen503_mode") || "direct", // "direct" | "group"
-        protocol: localStorage.getItem("csen503_protocol") || "json", // "json" | "custom_framed"
+        protocol: localStorage.getItem("csen503_protocol") || "json",
         wsUrl: localStorage.getItem("csen503_ws_url") || defaultWsUrl,
         encrypt: localStorage.getItem("csen503_encrypt") === "true",
+        authenticated: false,
         socket: null,
         manualClose: false,
         reconnectTimer: null,
         reconnectAttempts: 0,
         seenMessageIds: new Set(),
-        // Distinct chat logs keyed by conversation id (e.g., "dm:bob" or "room:general")
         threads: {
             "dm:bob": [],
-            "room:general": [],
+            "room:all": [],
         },
         unreadCounts: {},
     };
@@ -29,6 +31,8 @@
         toggleSettingsBtn: document.getElementById("toggleSettingsBtn"),
         settingsPanel: document.getElementById("settingsPanel"),
         usernameInput: document.getElementById("usernameInput"),
+        passwordInput: document.getElementById("passwordInput"),
+        authModeSelect: document.getElementById("authModeSelect"),
         targetInput: document.getElementById("targetInput"),
         chatModeSelect: document.getElementById("chatModeSelect"),
         protocolSelect: document.getElementById("protocolSelect"),
@@ -54,8 +58,9 @@
     }
 
     function getThreadKey(mode, peerOrRoom) {
-        const clean = (peerOrRoom || "general").trim().toLowerCase();
-        return mode === "group" ? `room:${clean}` : `dm:${clean}`;
+        const clean = (peerOrRoom || "all").trim().toLowerCase();
+        if (mode === "group" || clean === "all") return "room:all";
+        return `dm:${clean}`;
     }
 
     function ensureThread(threadKey) {
@@ -68,7 +73,9 @@
     }
 
     function formatTime(isoOrEpoch) {
-        const date = isoOrEpoch ? new Date(isoOrEpoch) : new Date();
+        if (!isoOrEpoch) return "";
+        const val = typeof isoOrEpoch === "number" ? isoOrEpoch * 1000 : isoOrEpoch;
+        const date = new Date(val);
         if (Number.isNaN(date.getTime())) return "";
         return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     }
@@ -80,6 +87,8 @@
 
     function persistPrefs() {
         localStorage.setItem("csen503_user", state.username);
+        localStorage.setItem("csen503_pass", state.password);
+        localStorage.setItem("csen503_auth_mode", state.authMode);
         localStorage.setItem("csen503_target", state.activeTarget);
         localStorage.setItem("csen503_mode", state.mode);
         localStorage.setItem("csen503_protocol", state.protocol);
@@ -89,6 +98,8 @@
 
     function syncInputsFromState() {
         els.usernameInput.value = state.username;
+        els.passwordInput.value = state.password;
+        els.authModeSelect.value = state.authMode;
         els.targetInput.value = state.activeTarget;
         els.chatModeSelect.value = state.mode;
         els.protocolSelect.value = state.protocol;
@@ -101,7 +112,6 @@
         const { scroll = true } = options;
         const msgId = entry.msg_id || generateMsgId();
 
-        // Prevent duplicate messages across retries, reconnections, or sync flushes
         if (state.seenMessageIds.has(msgId)) {
             return;
         }
@@ -116,7 +126,7 @@
             sender: entry.sender || "system",
             recipient: entry.recipient || "",
             text: entry.text ?? "",
-            direction: entry.direction || "incoming", // "outgoing" | "incoming" | "system"
+            direction: entry.direction || "incoming",
             protocol: entry.protocol || state.protocol,
             encrypted: Boolean(entry.encrypted),
             status: entry.status || (entry.direction === "outgoing" ? "sent" : "delivered"),
@@ -186,7 +196,7 @@
         const threadKey = getThreadKey(state.mode, state.activeTarget);
         const count = (state.threads[threadKey] || []).length;
         els.activeThreadTitle.textContent =
-            state.mode === "group" ? `Room #${state.activeTarget}` : `Chat with @${state.activeTarget}`;
+            state.mode === "group" ? "Broadcast #ALL" : `Chat with @${state.activeTarget}`;
         els.threadMeta.textContent = `Protocol: ${state.protocol} · ${count} message${count === 1 ? "" : "s"}`;
     }
 
@@ -204,11 +214,10 @@
 
             const label = document.createElement("span");
             if (key.startsWith("room:")) {
-                label.textContent = `#${key.slice(5)}`;
+                label.textContent = "#ALL (Broadcast)";
             } else {
                 label.textContent = `@${key.slice(3)}`;
             }
-
             btn.appendChild(label);
 
             const unread = state.unreadCounts[key] || 0;
@@ -222,7 +231,7 @@
             btn.addEventListener("click", () => {
                 if (key.startsWith("room:")) {
                     state.mode = "group";
-                    state.activeTarget = key.slice(5);
+                    state.activeTarget = "ALL";
                 } else {
                     state.mode = "direct";
                     state.activeTarget = key.slice(3);
@@ -237,18 +246,18 @@
         }
     }
 
-    function markMessageAcked(msgId) {
+    function markMessageStatus(msgId, newStatus) {
         if (!msgId) return;
         for (const list of Object.values(state.threads)) {
             for (const m of list) {
                 if (m.msg_id === msgId) {
-                    m.status = "delivered";
+                    m.status = newStatus;
                 }
             }
         }
         const row = els.messagesList.querySelector(`[data-msg-id="${CSS.escape(msgId)}"] .msg-meta`);
         if (row) {
-            row.textContent = row.textContent.replace(/\bsent\b/, "delivered");
+            row.textContent = row.textContent.replace(/\b(sending|sent|saved)\b/, newStatus);
         }
     }
 
@@ -257,62 +266,115 @@
         try {
             packet = typeof rawData === "string" ? JSON.parse(rawData) : rawData;
         } catch {
-            appendMessage({
-                direction: "system",
-                text: String(rawData),
-            });
+            appendMessage({ direction: "system", text: String(rawData) });
             return;
         }
 
         if (!packet || typeof packet !== "object") return;
 
-        if (packet.type === "ack" && packet.msg_id) {
-            markMessageAcked(packet.msg_id);
-            return;
-        }
-
-        if (packet.type === "sync" && Array.isArray(packet.messages)) {
-            for (const item of packet.messages) {
-                handleIncomingPayload({ ...item, type: item.type || "message" });
-            }
-            return;
-        }
-
-        if (packet.type === "system" || packet.type === "error") {
+        // 1. Login / Registration responses from server.py
+        if (packet.type === "auth_ok") {
+            state.authenticated = true;
+            state.username = packet.user_id || state.username;
+            // Switch future auto-reconnects to "login" since account now exists
+            state.authMode = "login";
+            persistPrefs();
+            syncInputsFromState();
+            setStatus("connected", `Logged in (@${state.username})`);
             appendMessage({
-                msg_id: packet.msg_id,
                 direction: "system",
-                text: packet.payload || packet.message || JSON.stringify(packet),
-                timestamp: packet.timestamp,
+                text: `Authenticated as @${state.username}.`,
             });
             return;
         }
 
-        // Standard chat message (direct or room)
-        const sender = packet.sender || "peer";
-        const isSelf = sender.toLowerCase() === state.username.toLowerCase();
-        const isRoom = Boolean(packet.room);
-        const peerOrRoom = isRoom ? packet.room : isSelf ? packet.recipient || state.activeTarget : sender;
-        const threadKey = getThreadKey(isRoom ? "group" : "direct", peerOrRoom);
+        if (packet.type === "auth_error") {
+            // If register failed because username already exists, retry automatically as login
+            if (packet.reason === "username already taken" && state.authMode === "register" && state.socket?.readyState === WebSocket.OPEN) {
+                state.authMode = "login";
+                persistPrefs();
+                syncInputsFromState();
+                state.socket.send(JSON.stringify({
+                    type: "login",
+                    user_id: state.username,
+                    password: state.password,
+                }));
+                return;
+            }
+            setStatus("disconnected", "Auth Failed");
+            appendMessage({
+                direction: "system",
+                text: `Login error: ${packet.reason}`,
+            });
+            return;
+        }
 
-        appendMessage({
-            msg_id: packet.msg_id,
-            threadKey,
-            sender,
-            recipient: packet.recipient || "",
-            text: packet.payload ?? packet.text ?? "",
-            direction: isSelf ? "outgoing" : "incoming",
-            protocol: packet.protocol || state.protocol,
-            encrypted: Boolean(packet.encrypted),
-            timestamp: packet.timestamp,
-        });
+        // 2. Registered user directory from server.py
+        if (packet.type === "users" && Array.isArray(packet.users)) {
+            for (const u of packet.users) {
+                if (u && u.toLowerCase() !== state.username.toLowerCase()) {
+                    ensureThread(`dm:${u.toLowerCase()}`);
+                }
+            }
+            renderConversations();
+            return;
+        }
+
+        // 3. Offline history sync upon login
+        if (packet.type === "history" && Array.isArray(packet.messages)) {
+            for (const item of packet.messages) {
+                handleIncomingPayload({ ...item, type: "message" });
+            }
+            return;
+        }
+
+        // 4. Server disk-save confirmation
+        if (packet.type === "accepted" && packet.message_id) {
+            markMessageStatus(packet.message_id, "saved");
+            return;
+        }
+
+        // 5. Errors
+        if (packet.type === "error") {
+            appendMessage({
+                direction: "system",
+                text: `Server error: ${packet.reason || JSON.stringify(packet)}`,
+            });
+            return;
+        }
+
+        // 6. Chat message from server.py (uses sender_id, recipient_id, body, message_id)
+        if (packet.type === "message") {
+            const sender = packet.sender_id || packet.sender || "peer";
+            const recipient = packet.recipient_id || packet.recipient || "";
+            const isSelf = sender.toLowerCase() === state.username.toLowerCase();
+            const isBroadcast = recipient.toUpperCase() === "ALL";
+            const peer = isBroadcast ? "all" : isSelf ? recipient : sender;
+            const threadKey = getThreadKey(isBroadcast ? "group" : "direct", peer);
+            const msgId = packet.message_id || packet.msg_id || generateMsgId();
+
+            // Send delivery ack back to server.py if we are the recipient
+            if (!isSelf && state.socket?.readyState === WebSocket.OPEN) {
+                state.socket.send(JSON.stringify({ type: "ack", message_id: msgId }));
+            }
+
+            appendMessage({
+                msg_id: msgId,
+                threadKey,
+                sender,
+                recipient,
+                text: packet.body ?? packet.payload ?? "",
+                direction: isSelf ? "outgoing" : "incoming",
+                protocol: state.protocol,
+                timestamp: packet.timestamp,
+            });
+        }
     }
 
     function scheduleReconnect() {
         if (state.manualClose) return;
-        if (state.reconnectTimer) {
-            clearTimeout(state.reconnectTimer);
-        }
+        if (state.reconnectTimer) clearTimeout(state.reconnectTimer);
+
         state.reconnectAttempts += 1;
         const delayMs = Math.min(1000 * Math.pow(1.5, state.reconnectAttempts - 1), 8000);
         setStatus("reconnecting", `Reconnecting (${Math.round(delayMs / 1000)}s)...`);
@@ -334,12 +396,13 @@
         }
 
         state.manualClose = false;
+        state.authenticated = false;
         setStatus("reconnecting", "Connecting...");
 
         let ws;
         try {
             ws = new WebSocket(state.wsUrl);
-        } catch (err) {
+        } catch {
             setStatus("disconnected", "Invalid URL");
             scheduleReconnect();
             return;
@@ -349,23 +412,14 @@
 
         ws.addEventListener("open", () => {
             state.reconnectAttempts = 0;
-            setStatus("connected", "Connected");
+            setStatus("reconnecting", "Authenticating...");
 
-            // Register session and request any missed/offline messages
-            const helloPacket = {
-                type: "auth",
-                msg_id: generateMsgId(),
-                sender: state.username,
-                protocol: state.protocol,
-                room: state.mode === "group" ? state.activeTarget : null,
-                timestamp: new Date().toISOString(),
-            };
-            ws.send(JSON.stringify(helloPacket));
-
-            appendMessage({
-                direction: "system",
-                text: `Connected as @${state.username} using ${state.protocol}.`,
-            });
+            // Send exact packet expected by server.py: {"type": "register"|"login", "user_id": ..., "password": ...}
+            ws.send(JSON.stringify({
+                type: state.authMode,
+                user_id: state.username,
+                password: state.password,
+            }));
         });
 
         ws.addEventListener("message", (event) => {
@@ -373,9 +427,8 @@
         });
 
         ws.addEventListener("close", () => {
-            if (state.socket === ws) {
-                state.socket = null;
-            }
+            state.authenticated = false;
+            if (state.socket === ws) state.socket = null;
             if (state.manualClose) {
                 setStatus("disconnected", "Disconnected");
             } else {
@@ -383,65 +436,48 @@
             }
         });
 
-        ws.addEventListener("error", () => {
-            // 'close' event follows and handles status/reconnect cleanly
-        });
+        ws.addEventListener("error", () => {});
     }
 
     function sendChatMessage(text) {
         const trimmed = text.trim();
         if (!trimmed) return;
 
-        const target = state.activeTarget.trim() || "general";
         const isGroup = state.mode === "group";
+        const target = isGroup ? "ALL" : state.activeTarget.trim().toLowerCase();
         const threadKey = getThreadKey(state.mode, target);
         const msgId = generateMsgId();
 
+        // Exact packet expected by server.py: {"type": "message", "message_id": ..., "recipient_id": ..., "body": ...}
         const outbound = {
             type: "message",
-            msg_id: msgId,
-            sender: state.username,
-            recipient: isGroup ? null : target,
-            room: isGroup ? target : null,
-            protocol: state.protocol,
-            encrypted: state.encrypt,
-            payload: trimmed,
-            timestamp: new Date().toISOString(),
+            message_id: msgId,
+            recipient_id: target,
+            body: trimmed,
         };
 
-        if (state.socket && state.socket.readyState === WebSocket.OPEN) {
+        if (state.socket && state.socket.readyState === WebSocket.OPEN && state.authenticated) {
             state.socket.send(JSON.stringify(outbound));
             appendMessage({
                 msg_id: msgId,
                 threadKey,
                 sender: state.username,
-                recipient: outbound.recipient || "",
+                recipient: target,
                 text: trimmed,
                 direction: "outgoing",
                 protocol: state.protocol,
                 encrypted: state.encrypt,
-                status: "sent",
-                timestamp: outbound.timestamp,
+                status: "sending",
+                timestamp: new Date().toISOString(),
             });
         } else {
-            // Queue locally if socket isn't open yet, and flush once open
             appendMessage({
-                msg_id: msgId,
-                threadKey,
-                sender: state.username,
-                recipient: outbound.recipient || "",
-                text: trimmed,
-                direction: "outgoing",
-                protocol: state.protocol,
-                encrypted: state.encrypt,
-                status: "queued",
-                timestamp: outbound.timestamp,
+                direction: "system",
+                text: "Not logged in yet—open Settings, enter username & password, and click Apply & Connect.",
             });
-            scheduleReconnect();
         }
     }
 
-    // Event listeners
     els.messageForm.addEventListener("submit", (e) => {
         e.preventDefault();
         const val = els.messageInput.value;
@@ -463,12 +499,20 @@
     });
 
     els.applySessionBtn.addEventListener("click", () => {
-        state.username = (els.usernameInput.value || "guest").trim().toLowerCase();
-        state.activeTarget = (els.targetInput.value || "general").trim().toLowerCase();
+        state.username = (els.usernameInput.value || "alice").trim().toLowerCase();
+        state.password = els.passwordInput.value || "1234";
+        state.authMode = els.authModeSelect.value;
         state.mode = els.chatModeSelect.value;
+        state.activeTarget = state.mode === "group" ? "ALL" : (els.targetInput.value || "bob").trim().toLowerCase();
         state.protocol = els.protocolSelect.value;
         state.wsUrl = (els.wsUrlInput.value || defaultWsUrl).trim();
         state.encrypt = els.encryptToggle.checked;
+
+        // Clear seen IDs on re-login so history loads cleanly
+        state.seenMessageIds.clear();
+        for (const k of Object.keys(state.threads)) {
+            state.threads[k] = [];
+        }
 
         const key = getThreadKey(state.mode, state.activeTarget);
         ensureThread(key);
@@ -484,19 +528,15 @@
         renderActiveThread();
     });
 
-    // Lets you verify UI bubbles, timestamps, and duplicate filtering before backend is ready
     els.simulateBtn.addEventListener("click", () => {
         const target = state.activeTarget || "bob";
         handleIncomingPayload({
             type: "message",
-            msg_id: generateMsgId(),
-            sender: state.mode === "group" ? "teammate" : target,
-            recipient: state.username,
-            room: state.mode === "group" ? target : null,
-            protocol: state.protocol,
-            encrypted: state.encrypt,
-            payload: `Test message via ${state.protocol} over local Wi-Fi`,
-            timestamp: new Date().toISOString(),
+            message_id: generateMsgId(),
+            sender_id: state.mode === "group" ? "teammate" : target,
+            recipient_id: state.mode === "group" ? "ALL" : state.username,
+            body: `Test message via ${state.protocol} over local Wi-Fi`,
+            timestamp: Date.now() / 1000,
         });
     });
 
@@ -507,7 +547,6 @@
         }
     });
 
-    // Initial render
     ensureThread(getThreadKey(state.mode, state.activeTarget));
     syncInputsFromState();
     renderActiveThread();

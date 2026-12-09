@@ -21,14 +21,14 @@
                 <button id="reconnectBtn" type="button" class="btn btn-ghost" title="Reconnect now">
                     Reconnect
                 </button>
-                <button id="toggleSettingsBtn" type="button" class="btn btn-ghost" aria-expanded="false">
+                <button id="toggleSettingsBtn" type="button" class="btn btn-ghost" aria-expanded="true">
                     Settings
                 </button>
             </div>
         </header>
 
-        <!-- Collapsible Session / Protocol / Feature Bar -->
-        <section id="settingsPanel" class="settings-panel hidden" aria-label="Session and protocol settings">
+        <!-- Session / Login / Protocol Bar -->
+        <section id="settingsPanel" class="settings-panel" aria-label="Session and protocol settings">
             <div class="settings-grid">
                 <label class="field">
                     <span>Your Username</span>
@@ -36,15 +36,28 @@
                 </label>
 
                 <label class="field">
+                    <span>Password</span>
+                    <input id="passwordInput" type="password" maxlength="64" placeholder="Enter password" />
+                </label>
+
+                <label class="field">
+                    <span>Account Action</span>
+                    <select id="authModeSelect">
+                        <option value="register">Register New Account</option>
+                        <option value="login">Log In (Existing)</option>
+                    </select>
+                </label>
+
+                <label class="field">
                     <span>Chat With / Target</span>
-                    <input id="targetInput" type="text" maxlength="32" placeholder="e.g. bob or general" />
+                    <input id="targetInput" type="text" maxlength="32" placeholder="e.g. bob" />
                 </label>
 
                 <label class="field">
                     <span>Mode</span>
                     <select id="chatModeSelect">
                         <option value="direct">Direct Message</option>
-                        <option value="group">Group Room</option>
+                        <option value="group">Broadcast (ALL)</option>
                     </select>
                 </label>
 
@@ -58,7 +71,7 @@
 
                 <label class="field field-wide">
                     <span>Server WebSocket URL</span>
-                    <input id="wsUrlInput" type="text" placeholder="ws://192.168.1.10:8765" />
+                    <input id="wsUrlInput" type="text" placeholder="ws://192.168.100.131:8765" />
                 </label>
             </div>
 
@@ -82,7 +95,7 @@
                     <span id="activeUserLabel" class="muted">as @guest</span>
                 </div>
                 <div id="conversationList" class="conversation-pills" role="tablist">
-                    <!-- Populated dynamically with distinct user/room logs -->
+                    <!-- Populated dynamically with registered users & broadcast -->
                 </div>
             </aside>
 
