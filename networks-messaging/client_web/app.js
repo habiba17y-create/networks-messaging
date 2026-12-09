@@ -42,6 +42,7 @@
         encryptToggle: document.getElementById("encryptToggle"),
         applySessionBtn: document.getElementById("applySessionBtn"),
         simulateBtn: document.getElementById("simulateBtn"),
+        newGroupBtn: document.getElementById("newGroupBtn"),
         activeUserLabel: document.getElementById("activeUserLabel"),
         conversationList: document.getElementById("conversationList"),
         activeThreadTitle: document.getElementById("activeThreadTitle"),
@@ -59,13 +60,13 @@
         return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
     }
 
-   function getThreadKey(mode, peerOrRoom) {
-    const clean = (peerOrRoom || "all").trim().toLowerCase();
-    if (mode === "group" || clean === "all" || clean.startsWith("#")) {
-        return `room:${clean.replace(/^#/, "")}`;
+    function getThreadKey(mode, peerOrRoom) {
+        const clean = (peerOrRoom || "all").trim().toLowerCase();
+        if (mode === "group" || clean === "all" || clean.startsWith("#")) {
+            return `room:${clean.replace(/^#/, "")}`;
+        }
+        return `dm:${clean}`;
     }
-    return `dm:${clean}`;
-}
 
     function ensureThread(threadKey) {
         if (!state.threads[threadKey]) {
@@ -226,8 +227,13 @@
     function updateThreadHeader() {
         const threadKey = getThreadKey(state.mode, state.activeTarget);
         const count = (state.threads[threadKey] || []).length;
-        els.activeThreadTitle.textContent =
-            state.mode === "group" ? "Broadcast #ALL" : `Chat with @${state.activeTarget}`;
+        if (threadKey === "room:all") {
+            els.activeThreadTitle.textContent = "Broadcast #ALL";
+        } else if (threadKey.startsWith("room:")) {
+            els.activeThreadTitle.textContent = `Group #${threadKey.slice(5)}`;
+        } else {
+            els.activeThreadTitle.textContent = `Chat with @${state.activeTarget}`;
+        }
         els.threadMeta.textContent = `Protocol: ${state.protocol} · ${count} message${count === 1 ? "" : "s"}`;
     }
 
@@ -244,8 +250,10 @@
             btn.setAttribute("aria-selected", String(key === activeKey));
 
             const label = document.createElement("span");
-            if (key.startsWith("room:")) {
+            if (key === "room:all") {
                 label.textContent = "#ALL (Broadcast)";
+            } else if (key.startsWith("room:")) {
+                label.textContent = `#${key.slice(5)}`;
             } else {
                 label.textContent = `@${key.slice(3)}`;
             }
@@ -260,9 +268,12 @@
             }
 
             btn.addEventListener("click", () => {
-                if (key.startsWith("room:")) {
+                if (key === "room:all") {
                     state.mode = "group";
                     state.activeTarget = "ALL";
+                } else if (key.startsWith("room:")) {
+                    state.mode = "group";
+                    state.activeTarget = `#${key.slice(5)}`;
                 } else {
                     state.mode = "direct";
                     state.activeTarget = key.slice(3);
@@ -353,6 +364,19 @@
             return;
         }
 
+        if (packet.type === "group_created" && packet.group_id) {
+            const cleanGroup = packet.group_id.toLowerCase();
+            const key = getThreadKey("group", cleanGroup);
+            ensureThread(key);
+            renderConversations();
+            appendMessage({
+                threadKey: key,
+                direction: "system",
+                text: `Group ${cleanGroup} members: ${(packet.members || []).join(", ")}`,
+            });
+            return;
+        }
+
         if (packet.type === "history" && Array.isArray(packet.messages)) {
             for (const item of packet.messages) {
                 handleIncomingPayload({ ...item, type: "message" });
@@ -378,12 +402,18 @@
             const recipient = packet.recipient_id || packet.recipient || "";
             const isSelf = sender.toLowerCase() === state.username.toLowerCase();
             const isBroadcast = recipient.toUpperCase() === "ALL";
-            const peer = isBroadcast ? "all" : isSelf ? recipient : sender;
-            const threadKey = getThreadKey(isBroadcast ? "group" : "direct", peer);
+            const isNamedGroup = recipient.startsWith("#");
+            const peer = isBroadcast ? "all" : isNamedGroup ? recipient : isSelf ? recipient : sender;
+            const threadKey = getThreadKey(isBroadcast || isNamedGroup ? "group" : "direct", peer);
             const msgId = packet.message_id || packet.msg_id || generateMsgId();
 
             if (!isSelf && state.socket && state.socket.readyState === WebSocket.OPEN) {
                 state.socket.send(JSON.stringify({ type: "ack", message_id: msgId }));
+            }
+
+            // Avoid duplicating self-echo if already rendered locally
+            if (isSelf && isNamedGroup) {
+                return;
             }
 
             appendMessage({
@@ -484,8 +514,8 @@
         const trimmed = text.trim();
         if (!trimmed) return;
 
-        const isGroup = state.mode === "group";
-        const target = isGroup ? "ALL" : state.activeTarget.trim().toLowerCase();
+        const isBroadcast = state.mode === "group" && state.activeTarget.toUpperCase() === "ALL";
+        const target = isBroadcast ? "ALL" : state.activeTarget.trim().toLowerCase();
         const threadKey = getThreadKey(state.mode, target);
         const msgId = generateMsgId();
 
@@ -518,6 +548,40 @@
         }
     }
 
+    if (els.newGroupBtn) {
+        els.newGroupBtn.addEventListener("click", () => {
+            if (!state.socket || state.socket.readyState !== WebSocket.OPEN || !state.authenticated) {
+                alert("Connect and log in first before creating a group.");
+                return;
+            }
+            const rawName = prompt("Enter new group name (e.g. team1):");
+            if (!rawName || !rawName.trim()) return;
+
+            const rawMembers = prompt("Enter member usernames separated by commas (e.g. bob, charlie):");
+            const members = (rawMembers || "")
+                .split(",")
+                .map((m) => m.trim().toLowerCase())
+                .filter(Boolean);
+
+            const groupId = rawName.trim().toLowerCase().startsWith("#")
+                ? rawName.trim().toLowerCase()
+                : `#${rawName.trim().toLowerCase()}`;
+
+            state.socket.send(JSON.stringify({
+                type: "create_group",
+                group_id: groupId,
+                members,
+            }));
+
+            state.mode = "group";
+            state.activeTarget = groupId;
+            ensureThread(getThreadKey("group", groupId));
+            persistPrefs();
+            syncInputsFromState();
+            renderActiveThread();
+        });
+    }
+
     els.messageForm.addEventListener("submit", (e) => {
         e.preventDefault();
         const val = els.messageInput.value;
@@ -543,7 +607,10 @@
         state.password = els.passwordInput.value || "1234";
         state.authMode = els.authModeSelect.value;
         state.mode = els.chatModeSelect.value;
-        state.activeTarget = state.mode === "group" ? "ALL" : (els.targetInput.value || "bob").trim().toLowerCase();
+        state.activeTarget =
+            state.mode === "group" && els.targetInput.value.toUpperCase() === "ALL"
+                ? "ALL"
+                : (els.targetInput.value || "bob").trim().toLowerCase();
         state.protocol = els.protocolSelect.value;
         state.wsUrl = (els.wsUrlInput.value || defaultWsUrl).trim();
         state.encrypt = els.encryptToggle.checked;
@@ -575,7 +642,7 @@
             type: "message",
             message_id: generateMsgId(),
             sender_id: state.mode === "group" ? "teammate" : target,
-            recipient_id: state.mode === "group" ? "ALL" : state.username,
+            recipient_id: state.mode === "group" ? target : state.username,
             body: `Test message via ${state.protocol} over local Wi-Fi`,
             timestamp: Date.now() / 1000,
         });
