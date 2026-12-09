@@ -103,7 +103,7 @@ body {
 /* Settings drawer */
 .settings-panel {
     padding: 12px 14px;
-    background: #0f172a;
+    background: #f4a6c1;
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
 }
