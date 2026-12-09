@@ -19,6 +19,7 @@
         reconnectTimer: null,
         reconnectAttempts: 0,
         seenMessageIds: new Set(),
+        readMessageIds: new Set(),
         threads: {
             "dm:bob": [],
             "room:all": [],
@@ -97,6 +98,20 @@
         localStorage.setItem("csen503_encrypt", String(state.encrypt));
     }
 
+    function loadReadIds() {
+        try {
+            const raw = localStorage.getItem(`csen503_read_${state.username}`);
+            state.readMessageIds = new Set(raw ? JSON.parse(raw) : []);
+        } catch {
+            state.readMessageIds = new Set();
+        }
+    }
+
+    function saveReadIds() {
+        const recent = Array.from(state.readMessageIds).slice(-500);
+        localStorage.setItem(`csen503_read_${state.username}`, JSON.stringify(recent));
+    }
+
     function syncInputsFromState() {
         els.usernameInput.value = state.username;
         els.passwordInput.value = state.password;
@@ -138,12 +153,18 @@
 
         const currentThreadKey = getThreadKey(state.mode, state.activeTarget);
         if (threadKey !== currentThreadKey && normalized.direction === "incoming") {
-            state.unreadCounts[threadKey] = (state.unreadCounts[threadKey] || 0) + 1;
+            if (!state.readMessageIds.has(normalized.msg_id)) {
+                state.unreadCounts[threadKey] = (state.unreadCounts[threadKey] || 0) + 1;
+            }
             renderConversations();
             return;
         }
 
         if (threadKey === currentThreadKey) {
+            if (normalized.direction === "incoming" && !state.readMessageIds.has(normalized.msg_id)) {
+                state.readMessageIds.add(normalized.msg_id);
+                saveReadIds();
+            }
             renderMessageNode(normalized);
             updateThreadHeader();
             if (scroll) {
@@ -185,9 +206,16 @@
         state.unreadCounts[threadKey] = 0;
 
         els.messagesList.innerHTML = "";
+        let addedRead = false;
         for (const msg of state.threads[threadKey]) {
+            if (msg.direction === "incoming" && !state.readMessageIds.has(msg.msg_id)) {
+                state.readMessageIds.add(msg.msg_id);
+                addedRead = true;
+            }
             renderMessageNode(msg);
         }
+        if (addedRead) saveReadIds();
+
         updateThreadHeader();
         renderConversations();
         els.messagesList.scrollTop = els.messagesList.scrollHeight;
@@ -277,6 +305,7 @@
             state.authenticated = true;
             state.username = packet.user_id || state.username;
             state.authMode = "login";
+            loadReadIds();
             persistPrefs();
             syncInputsFromState();
             setStatus("connected", `Logged in (@${state.username})`);
@@ -517,9 +546,11 @@
         state.wsUrl = (els.wsUrlInput.value || defaultWsUrl).trim();
         state.encrypt = els.encryptToggle.checked;
 
+        loadReadIds();
         state.seenMessageIds.clear();
         for (const k of Object.keys(state.threads)) {
             state.threads[k] = [];
+            state.unreadCounts[k] = 0;
         }
 
         const key = getThreadKey(state.mode, state.activeTarget);
@@ -555,6 +586,7 @@
         }
     });
 
+    loadReadIds();
     ensureThread(getThreadKey(state.mode, state.activeTarget));
     syncInputsFromState();
     renderActiveThread();
