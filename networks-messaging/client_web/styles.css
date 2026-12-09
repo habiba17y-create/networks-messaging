@@ -3,7 +3,7 @@
     --surface: #ffe4ec;
     --surface-2: #ffd1e0;
     --border: #f4a6c1;
-    --text: #ffe4ec;
+    --text: #3b0a1e;
     --muted: #8b3a5b;
     --accent: #ec4899;
     --accent-hover: #db2777;
@@ -173,7 +173,7 @@ body {
 
 .conversations-bar {
     border-bottom: 1px solid var(--border);
-    background: #0f172a;
+    background: #ffd1e0;
     padding: 8px 12px;
     flex-shrink: 0;
 }
