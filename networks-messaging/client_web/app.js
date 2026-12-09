@@ -59,11 +59,13 @@
         return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
     }
 
-    function getThreadKey(mode, peerOrRoom) {
-        const clean = (peerOrRoom || "all").trim().toLowerCase();
-        if (mode === "group" || clean === "all") return "room:all";
-        return `dm:${clean}`;
+   function getThreadKey(mode, peerOrRoom) {
+    const clean = (peerOrRoom || "all").trim().toLowerCase();
+    if (mode === "group" || clean === "all" || clean.startsWith("#")) {
+        return `room:${clean.replace(/^#/, "")}`;
     }
+    return `dm:${clean}`;
+}
 
     function ensureThread(threadKey) {
         if (!state.threads[threadKey]) {
