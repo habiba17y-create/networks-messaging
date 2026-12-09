@@ -48,10 +48,11 @@ body {
 /* Top bar */
 .topbar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    padding: 10px 14px;
+    gap: 6px;
+    padding: 8px 12px;
     background: #ec4899;
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
@@ -59,6 +60,7 @@ body {
 
 .brand {
     display: flex;
+    
     align-items: center;
     gap: 10px;
     min-width: 0;
