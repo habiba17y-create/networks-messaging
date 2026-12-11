@@ -25,7 +25,6 @@
     <Compile Include="server\protocols.py" />
     <Compile Include="server\server.py" />
     <Compile Include="server\sync_store.py" />
-    <Compile Include="server\test_protocols.py" />
   </ItemGroup>
   <ItemGroup>
     <Folder Include="client_web\" />
