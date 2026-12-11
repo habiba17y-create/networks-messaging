@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />   
-    <meta name="theme-color" content="#0f172b" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#ec4899" />
     <title>CSEN 503 Real-Time Messenger</title>
     <link rel="stylesheet" href="styles.css" />
 </head>
@@ -65,7 +65,7 @@
                     <span>App Protocol</span>
                     <select id="protocolSelect">
                         <option value="json">Protocol 1: JSON</option>
-                        <option value="custom_framed">Protocol 2: Custom Framed</option>
+                        <option value="custom_frame">Protocol 2: Custom Framed</option>
                     </select>
                 </label>
 
@@ -88,7 +88,6 @@
         </section>
 
         <!-- Main Mobile Workspace: Conversation Switcher + Active User Log -->
-      <!-- Main Mobile Workspace: Conversation Switcher + Active User Log -->
         <main class="main-content">
             <aside class="conversations-bar" aria-label="User conversations">
                 <div class="conversations-header">
@@ -100,12 +99,12 @@
                     <!-- Populated dynamically with registered users & broadcast -->
                 </div>
             </aside>
-            
+
             <section class="chat-panel" aria-label="Message thread">
                 <div class="thread-header">
                     <div>
                         <h2 id="activeThreadTitle">Chat with @bob</h2>
-                        <p id="threadMeta" class="muted">Protocol: JSON · 0 messages</p>
+                        <p id="threadMeta" class="muted">Protocol: json · 0 messages</p>
                     </div>
                     <button id="clearThreadBtn" type="button" class="btn btn-ghost btn-sm">Clear View</button>
                 </div>
@@ -113,6 +112,8 @@
                 <div id="messagesList" class="messages-list" role="log" aria-live="polite">
                     <!-- Messages render here without manual refresh -->
                 </div>
+
+                <div id="typingIndicator" class="typing-indicator" aria-live="polite"></div>
 
                 <form id="messageForm" class="composer" autocomplete="off">
                     <input id="messageInput"

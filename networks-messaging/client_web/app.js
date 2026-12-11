@@ -1,7 +1,10 @@
 (() => {
     const DEFAULT_PORT = 8765;
+    const TYPING_STOP_DELAY_MS = 1500;
     const host = window.location.hostname || "localhost";
     const defaultWsUrl = `ws://${host}:${DEFAULT_PORT}`;
+
+    const savedProtocol = localStorage.getItem("csen503_protocol") || "json";
 
     const state = {
         username: localStorage.getItem("csen503_user") || "alice",
@@ -9,7 +12,7 @@
         authMode: localStorage.getItem("csen503_auth_mode") || "register",
         activeTarget: localStorage.getItem("csen503_target") || "bob",
         mode: localStorage.getItem("csen503_mode") || "direct",
-        protocol: localStorage.getItem("csen503_protocol") || "json",
+        protocol: savedProtocol === "custom_framed" ? "custom_frame" : savedProtocol,
         wsUrl: localStorage.getItem("csen503_ws_url") || defaultWsUrl,
         encrypt: localStorage.getItem("csen503_encrypt") === "true",
         authenticated: false,
@@ -18,6 +21,9 @@
         manualClose: false,
         reconnectTimer: null,
         reconnectAttempts: 0,
+        isTypingSent: false,
+        typingStopTimer: null,
+        activeTypers: {}, // { [threadKey]: Set<string> }
         seenMessageIds: new Set(),
         readMessageIds: new Set(),
         threads: {
@@ -49,6 +55,7 @@
         threadMeta: document.getElementById("threadMeta"),
         clearThreadBtn: document.getElementById("clearThreadBtn"),
         messagesList: document.getElementById("messagesList"),
+        typingIndicator: document.getElementById("typingIndicator"),
         messageForm: document.getElementById("messageForm"),
         messageInput: document.getElementById("messageInput"),
     };
@@ -74,6 +81,88 @@
         }
         if (typeof state.unreadCounts[threadKey] !== "number") {
             state.unreadCounts[threadKey] = 0;
+        }
+        if (!state.activeTypers[threadKey]) {
+            state.activeTypers[threadKey] = new Set();
+        }
+    }
+
+    function renderTypingIndicator() {
+        if (!els.typingIndicator) return;
+        const threadKey = getThreadKey(state.mode, state.activeTarget);
+        ensureThread(threadKey);
+        const typers = Array.from(state.activeTypers[threadKey]);
+
+        if (typers.length === 0) {
+            els.typingIndicator.textContent = "";
+        } else if (typers.length === 1) {
+            els.typingIndicator.textContent = `@${typers[0]} is typing...`;
+        } else {
+            els.typingIndicator.textContent = `${typers.map((u) => `@${u}`).join(", ")} are typing...`;
+        }
+    }
+
+    function setRemoteTyping(threadKey, sender, isTyping) {
+        if (!sender || sender.toLowerCase() === state.username.toLowerCase()) return;
+        ensureThread(threadKey);
+        const cleanSender = sender.toLowerCase();
+        if (isTyping) {
+            state.activeTypers[threadKey].add(cleanSender);
+        } else {
+            state.activeTypers[threadKey].delete(cleanSender);
+        }
+        renderTypingIndicator();
+    }
+
+    function sendTypingState(isTyping) {
+        if (!state.socket || state.socket.readyState !== WebSocket.OPEN || !state.authenticated) {
+            state.isTypingSent = false;
+            return;
+        }
+        if (state.isTypingSent === isTyping) {
+            return;
+        }
+        state.isTypingSent = isTyping;
+
+        const isBroadcast = state.mode === "group" && state.activeTarget.toUpperCase() === "ALL";
+        const recipient = isBroadcast ? "ALL" : state.activeTarget.trim().toLowerCase();
+        if (!recipient) return;
+
+        state.socket.send(JSON.stringify({
+            type: "typing",
+            protocol: state.protocol,
+            message_id: generateMsgId(),
+            recipient_id: recipient,
+            is_typing: isTyping,
+            payload: isTyping ? "start" : "stop",
+            timestamp: Date.now() / 1000,
+        }));
+    }
+
+    function scheduleTypingStop() {
+        if (state.typingStopTimer) {
+            clearTimeout(state.typingStopTimer);
+        }
+        state.typingStopTimer = setTimeout(() => {
+            state.typingStopTimer = null;
+            sendTypingState(false);
+        }, TYPING_STOP_DELAY_MS);
+    }
+
+    function stopTypingNow() {
+        if (state.typingStopTimer) {
+            clearTimeout(state.typingStopTimer);
+            state.typingStopTimer = null;
+        }
+        sendTypingState(false);
+    }
+
+    function syncProtocolWithServer() {
+        if (state.socket && state.socket.readyState === WebSocket.OPEN) {
+            state.socket.send(JSON.stringify({
+                type: "set_protocol",
+                protocol: state.protocol,
+            }));
         }
     }
 
@@ -221,6 +310,7 @@
 
         updateThreadHeader();
         renderConversations();
+        renderTypingIndicator();
         els.messagesList.scrollTop = els.messagesList.scrollHeight;
     }
 
@@ -268,6 +358,7 @@
             }
 
             btn.addEventListener("click", () => {
+                stopTypingNow();
                 if (key === "room:all") {
                     state.mode = "group";
                     state.activeTarget = "ALL";
@@ -321,6 +412,7 @@
             loadReadIds();
             persistPrefs();
             syncInputsFromState();
+            syncProtocolWithServer();
             setStatus("connected", `Logged in (@${state.username})`);
             appendMessage({
                 direction: "system",
@@ -389,6 +481,20 @@
             return;
         }
 
+        if (packet.type === "typing") {
+            const sender = packet.sender_id || packet.sender || "";
+            const recipient = packet.recipient_id || packet.recipient || "";
+            const isBroadcast = recipient.toUpperCase() === "ALL";
+            const isNamedGroup = recipient.startsWith("#");
+            const threadKey = getThreadKey(isBroadcast || isNamedGroup ? "group" : "direct", isBroadcast ? "all" : isNamedGroup ? recipient : sender);
+            const activeTyping =
+                typeof packet.is_typing === "boolean"
+                    ? packet.is_typing
+                    : String(packet.payload || "").toLowerCase() === "start";
+            setRemoteTyping(threadKey, sender, activeTyping);
+            return;
+        }
+
         if (packet.type === "error") {
             appendMessage({
                 direction: "system",
@@ -407,11 +513,13 @@
             const threadKey = getThreadKey(isBroadcast || isNamedGroup ? "group" : "direct", peer);
             const msgId = packet.message_id || packet.msg_id || generateMsgId();
 
+            // Clear typing indicator once a real message arrives from this sender
+            setRemoteTyping(threadKey, sender, false);
+
             if (!isSelf && state.socket && state.socket.readyState === WebSocket.OPEN) {
                 state.socket.send(JSON.stringify({ type: "ack", message_id: msgId }));
             }
 
-            // Avoid duplicating self-echo if already rendered locally
             if (isSelf && isNamedGroup) {
                 return;
             }
@@ -423,7 +531,7 @@
                 recipient,
                 text: packet.body ?? packet.payload ?? "",
                 direction: isSelf ? "outgoing" : "incoming",
-                protocol: state.protocol,
+                protocol: packet.protocol || state.protocol,
                 timestamp: packet.timestamp,
             });
         }
@@ -457,12 +565,13 @@
             state.manualClose = true;
             try {
                 oldWs.close();
-            } catch {}
+            } catch { }
         }
 
         state.isConnecting = true;
         state.manualClose = false;
         state.authenticated = false;
+        state.isTypingSent = false;
         setStatus("reconnecting", "Connecting...");
 
         let ws;
@@ -499,6 +608,7 @@
             if (state.socket !== ws) return;
             state.isConnecting = false;
             state.authenticated = false;
+            state.isTypingSent = false;
             state.socket = null;
             if (state.manualClose) {
                 setStatus("disconnected", "Disconnected");
@@ -507,12 +617,14 @@
             }
         });
 
-        ws.addEventListener("error", () => {});
+        ws.addEventListener("error", () => { });
     }
 
     function sendChatMessage(text) {
         const trimmed = text.trim();
         if (!trimmed) return;
+
+        stopTypingNow();
 
         const isBroadcast = state.mode === "group" && state.activeTarget.toUpperCase() === "ALL";
         const target = isBroadcast ? "ALL" : state.activeTarget.trim().toLowerCase();
@@ -521,6 +633,7 @@
 
         const outbound = {
             type: "message",
+            protocol: state.protocol,
             message_id: msgId,
             recipient_id: target,
             body: trimmed,
@@ -547,6 +660,19 @@
             });
         }
     }
+
+    els.messageInput.addEventListener("input", () => {
+        if (!els.messageInput.value.trim()) {
+            stopTypingNow();
+            return;
+        }
+        sendTypingState(true);
+        scheduleTypingStop();
+    });
+
+    els.messageInput.addEventListener("blur", () => {
+        stopTypingNow();
+    });
 
     if (els.newGroupBtn) {
         els.newGroupBtn.addEventListener("click", () => {
@@ -602,7 +728,16 @@
         els.toggleSettingsBtn.setAttribute("aria-expanded", String(!isHidden));
     });
 
+    els.protocolSelect.addEventListener("change", () => {
+        const val = els.protocolSelect.value;
+        state.protocol = val === "custom_framed" ? "custom_frame" : val;
+        persistPrefs();
+        updateThreadHeader();
+        syncProtocolWithServer();
+    });
+
     els.applySessionBtn.addEventListener("click", () => {
+        stopTypingNow();
         state.username = (els.usernameInput.value || "alice").trim().toLowerCase();
         state.password = els.passwordInput.value || "1234";
         state.authMode = els.authModeSelect.value;
@@ -611,7 +746,8 @@
             state.mode === "group" && els.targetInput.value.toUpperCase() === "ALL"
                 ? "ALL"
                 : (els.targetInput.value || "bob").trim().toLowerCase();
-        state.protocol = els.protocolSelect.value;
+        const rawProto = els.protocolSelect.value;
+        state.protocol = rawProto === "custom_framed" ? "custom_frame" : rawProto;
         state.wsUrl = (els.wsUrlInput.value || defaultWsUrl).trim();
         state.encrypt = els.encryptToggle.checked;
 
@@ -646,6 +782,10 @@
             body: `Test message via ${state.protocol} over local Wi-Fi`,
             timestamp: Date.now() / 1000,
         });
+    });
+
+    window.addEventListener("beforeunload", () => {
+        stopTypingNow();
     });
 
     window.addEventListener("online", () => {
